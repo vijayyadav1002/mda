@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router";
-import { createGraphQLClient, setAuthToken } from "~/lib/api";
+import { createGraphQLClient, getGraphQLErrorMessage, setAuthToken } from "~/lib/api";
 
 const LOGIN_MUTATION = `
   mutation Login($username: String!, $password: String!) {
@@ -68,8 +68,8 @@ export default function Login() {
       const result = isFirstTime ? data.createFirstAdmin : data.login;
       setAuthToken(result.token);
       navigate("/dashboard");
-    } catch (err: any) {
-      setError(err.message || "Authentication failed");
+    } catch (err: unknown) {
+      setError(getGraphQLErrorMessage(err, "Authentication failed"));
     } finally {
       setLoading(false);
     }

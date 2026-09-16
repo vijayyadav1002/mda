@@ -21,6 +21,7 @@ import { SESSION_COOKIE_NAME, sessionCookieOptions } from './lib/session-cookie.
 import { isProtectedMediaPath } from './lib/protected-path.js';
 import { requireUser } from './lib/require-user.js';
 import { shouldSlideSession } from './lib/slide-session.js';
+import { graphqlErrorFormatter } from './lib/graphql-error-formatter.js';
 import { markIndexingFailed, markIndexingStarted, markIndexingSucceeded } from './lib/indexing-status.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -168,7 +169,8 @@ await fastify.register(mercurius, {
   schema,
   resolvers,
   context: buildContext,
-  graphiql: process.env.NODE_ENV !== 'production'
+  graphiql: process.env.NODE_ENV !== 'production',
+  errorFormatter: graphqlErrorFormatter,
 });
 
 fastify.graphql.addHook<GraphQLContext>('preExecution', async function (_schema, document, context) {

@@ -7,6 +7,7 @@ import {
   clearSessionCookieOptions,
 } from '../../lib/session-cookie.js';
 import type { GraphQLContext } from '../context.js';
+import { toPublicAuthError } from '../../lib/graphql-error-formatter.js';
 
 export const authQueryResolvers = {
   me: async (_: any, __: any, context: GraphQLContext) => {
@@ -53,78 +54,90 @@ export const authQueryResolvers = {
 
 export const authMutationResolvers = {
   login: async (_: any, args: { username: string; password: string }, context: GraphQLContext) => {
-    const result = await db.query(
-      'SELECT * FROM users WHERE username = $1',
-      [args.username]
-    );
+    try {
+      const result = await db.query(
+        'SELECT * FROM users WHERE username = $1',
+        [args.username]
+      );
 
-    if (result.rows.length === 0) {
-      throw new Error('Invalid credentials');
-    }
+      if (result.rows.length === 0) {
+        throw new Error('Invalid credentials');
+      }
 
-    const user = result.rows[0];
-    const valid = await verifyPassword(args.password, user.password_hash);
+      const user = result.rows[0];
+      const valid = await verifyPassword(args.password, user.password_hash);
 
-    if (!valid) {
-      throw new Error('Invalid credentials');
-    }
+      if (!valid) {
+        throw new Error('Invalid credentials');
+      }
 
-    const token = await context.reply.jwtSign({
-      id: user.id,
-      username: user.username,
-      role: user.role,
-    });
-    context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
-
-    await logAudit(user.id, 'LOGIN', 'user', user.id);
-
-    return {
-      token,
-      user: {
+      const token = await context.reply.jwtSign({
         id: user.id,
         username: user.username,
         role: user.role,
-        createdAt: user.created_at.toISOString()
-      }
-    };
+      });
+      context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
+
+      await logAudit(user.id, 'LOGIN', 'user', user.id);
+
+      return {
+        token,
+        user: {
+          id: user.id,
+          username: user.username,
+          role: user.role,
+          createdAt: user.created_at.toISOString()
+        }
+      };
+    } catch (err) {
+      const publicErr = toPublicAuthError(err);
+      if (publicErr !== err) context.request.log.error(err);
+      throw publicErr;
+    }
   },
 
   createFirstAdmin: async (_: any, args: { username: string; password: string }, context: GraphQLContext) => {
-    // Check if any admin exists
-    const adminCheck = await db.query('SELECT COUNT(*) FROM users WHERE role = $1', ['admin']);
-    const adminCount = parseInt(adminCheck.rows[0].count, 10);
+    try {
+      // Check if any admin exists
+      const adminCheck = await db.query('SELECT COUNT(*) FROM users WHERE role = $1', ['admin']);
+      const adminCount = parseInt(adminCheck.rows[0].count, 10);
 
-    if (adminCount > 0) {
-      throw new Error('Admin already exists. Please login.');
-    }
+      if (adminCount > 0) {
+        throw new Error('Admin already exists. Please login.');
+      }
 
-    const passwordHash = await hashPassword(args.password);
+      const passwordHash = await hashPassword(args.password);
 
-    const result = await db.query(
-      'INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3) RETURNING *',
-      [args.username, passwordHash, 'admin']
-    );
+      const result = await db.query(
+        'INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3) RETURNING *',
+        [args.username, passwordHash, 'admin']
+      );
 
-    const user = result.rows[0];
+      const user = result.rows[0];
 
-    const token = await context.reply.jwtSign({
-      id: user.id,
-      username: user.username,
-      role: user.role,
-    });
-    context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
-
-    await logAudit(user.id, 'CREATE_FIRST_ADMIN', 'user', user.id);
-
-    return {
-      token,
-      user: {
+      const token = await context.reply.jwtSign({
         id: user.id,
         username: user.username,
         role: user.role,
-        createdAt: user.created_at.toISOString()
-      }
-    };
+      });
+      context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
+
+      await logAudit(user.id, 'CREATE_FIRST_ADMIN', 'user', user.id);
+
+      return {
+        token,
+        user: {
+          id: user.id,
+          username: user.username,
+          role: user.role,
+          createdAt: user.created_at.toISOString()
+        }
+      };
+    } catch (err) {
+      const publicErr = toPublicAuthError(err);
+      if (publicErr !== err) context.request.log.error(err);
+      throw publicErr;
+    }
   },
 
   logout: async (_: any, __: any, context: GraphQLContext) => {

@@ -28,6 +28,17 @@ function hasUnauthorizedGraphQLError(errors: { message: string }[] | undefined) 
   return Boolean(errors?.some((error) => error.message === 'Unauthorized'));
 }
 
+/** graphql-request's Error.message includes the full request (query + variables). */
+export function getGraphQLErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ClientError) {
+    const message = err.response.errors?.[0]?.message;
+    if (typeof message === 'string' && message.trim() !== '') {
+      return message;
+    }
+  }
+  return fallback;
+}
+
 export function createGraphQLClient(_token?: string) {
   const apiUrl = getApiUrl();
   // graphql-request 7 does `new URL(url)` and rejects relative `/graphql`.
