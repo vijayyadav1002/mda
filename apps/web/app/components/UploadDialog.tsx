@@ -39,11 +39,11 @@ export function UploadDialog({
 }: UploadDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!isUploading) { onOpenChange(open); if (!open) { setUploadFiles([]); setUploadProgress({}); } } }}>
-      <DialogContent className="bg-card border-border/20 shadow-ambient rounded-2xl max-w-lg">
+      <DialogContent className="bg-card border-border/20 shadow-ambient rounded-2xl w-[95vw] max-w-lg min-w-0 overflow-hidden">
         <DialogHeader>
           <DialogTitle className="font-manrope text-foreground">Upload Media</DialogTitle>
         </DialogHeader>
-        <div className="space-y-4 mt-2">
+        <div className="space-y-4 mt-2 min-w-0">
           {/* Folder selector */}
           <div className="space-y-1.5">
             <label className="label-meta">Upload to Folder</label>
@@ -89,11 +89,11 @@ export function UploadDialog({
 
           {/* File list with progress */}
           {uploadFiles.length > 0 && (
-            <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-44 overflow-y-auto overflow-x-hidden pr-1 min-w-0">
               {uploadFiles.map((file) => (
-                <div key={file.name} className="flex items-center gap-3 bg-muted rounded-xl px-3 py-2">
+                <div key={file.name} className="flex items-center gap-3 bg-muted rounded-xl px-3 py-2 min-w-0">
                   <FileImage className="w-4 h-4 text-muted-foreground shrink-0" />
-                  <div className="flex-1 min-w-0">
+                  <div className="min-w-0 flex-1 overflow-hidden">
                     <p className="text-xs text-foreground truncate">{file.name}</p>
                     {isUploading && (
                       <div className="mt-1.5 h-1 bg-muted-foreground/20 rounded-full overflow-hidden">
