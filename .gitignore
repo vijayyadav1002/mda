@@ -28,6 +28,7 @@ entities.json
 
 # Superpowers subagent-driven-development workspace
 .superpowers/
+.worktrees/
 .engram/
 .grok
 .engramignore
