@@ -1,6 +1,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Upload, FileImage, X } from "lucide-react";
 import { formatBytes } from "~/lib/format";
+import { toTruncatedUploadFile } from "~/lib/truncate-filename";
 
 interface DirectoryOption {
   readonly path: string;
@@ -67,7 +68,7 @@ export function UploadDialog({
               onClick={() => fileInputRef.current?.click()}
               onKeyDown={(e) => e.key === 'Enter' && fileInputRef.current?.click()}
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); setUploadFiles(Array.from(e.dataTransfer.files)); }}
+              onDrop={(e) => { e.preventDefault(); setUploadFiles(Array.from(e.dataTransfer.files, toTruncatedUploadFile)); }}
             >
               <Upload className="w-8 h-8 text-muted-foreground/40 mx-auto mb-3" />
               <p className="text-sm text-muted-foreground">
@@ -81,7 +82,7 @@ export function UploadDialog({
                 type="file"
                 multiple
                 className="hidden"
-                onChange={(e) => setUploadFiles(Array.from(e.target.files || []))}
+                onChange={(e) => setUploadFiles(Array.from(e.target.files || [], toTruncatedUploadFile))}
               />
             </div>
           </div>

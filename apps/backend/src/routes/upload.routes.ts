@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 import { indexFile } from '../services/media-indexer/index.js';
 import { resolveWithinRoot } from '../lib/media-path.js';
+import { truncateFileName } from '../lib/truncate-filename.js';
 
 export default async function uploadRoutes(fastify: FastifyInstance) {
   // Upload endpoint
@@ -41,7 +42,7 @@ export default async function uploadRoutes(fastify: FastifyInstance) {
     for await (const part of parts) {
       if (part.type !== 'file') continue;
 
-      const safeName = path.basename(part.filename);
+      const safeName = truncateFileName(part.filename);
       const destPath = path.join(targetDir, safeName);
 
       await pipeline(part.file, fs.createWriteStream(destPath));

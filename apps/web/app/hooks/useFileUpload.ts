@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { getApiUrl, getAuthToken, handleAuthFailure } from "~/lib/api";
+import { toTruncatedUploadFile } from "~/lib/truncate-filename";
 import type { DirectoryNode } from "~/lib/types";
 
 const API_URL = getApiUrl();
@@ -40,7 +41,8 @@ export function useFileUpload({ currentPath, rootPath, loadDirectoryIntoCache }:
     const target = uploadTargetPath || currentPath || rootPath || '';
     const newProgress: Record<string, number> = {};
     try {
-      for (const file of uploadFiles) {
+      for (const selected of uploadFiles) {
+        const file = toTruncatedUploadFile(selected);
         newProgress[file.name] = 0;
         setUploadProgress({ ...newProgress });
         const formData = new FormData();

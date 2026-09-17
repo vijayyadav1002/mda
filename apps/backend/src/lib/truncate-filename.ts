@@ -1,0 +1,39 @@
+/** Keep in sync with apps/web/app/lib/truncate-filename.ts */
+
+const MAX_FILENAME_BYTES = 255;
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  const bytes = new TextEncoder().encode(value);
+  if (bytes.length <= maxBytes) return value;
+  let end = Math.max(0, maxBytes);
+  while (end > 0 && (bytes[end] & 0b1100_0000) === 0b1000_0000) {
+    end -= 1;
+  }
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
+function baseName(fileName: string): string {
+  const stripped = fileName.replace(/^.*[/\\]/, '');
+  return stripped || fileName;
+}
+
+export function truncateFileName(fileName: string): string {
+  const base = baseName(fileName);
+  if (utf8ByteLength(base) <= MAX_FILENAME_BYTES) return base;
+
+  const lastDot = base.lastIndexOf('.');
+  const hasExt = lastDot > 0;
+  const ext = hasExt ? base.slice(lastDot) : '';
+  const stem = hasExt ? base.slice(0, lastDot) : base;
+  const extBytes = utf8ByteLength(ext);
+
+  if (extBytes >= MAX_FILENAME_BYTES) {
+    return truncateUtf8(base, MAX_FILENAME_BYTES);
+  }
+
+  return truncateUtf8(stem, MAX_FILENAME_BYTES - extBytes) + ext;
+}
