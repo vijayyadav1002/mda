@@ -77,6 +77,8 @@ mda/
 
 4) Files and docs to consult (short pointers)
 
+- **Code navigation & symbol lookup (Engram):** When a task needs code navigation, symbol lookup, or finding where behavior is implemented, delegate to Engram (`get_context`, `search_symbols`, `search_code` via MCP or the `engram` CLI) first rather than grepping or reading files inline. See `AGENTS.md` for the full Engram/MemPalace routing rules.
+
 - README.md (root) — quick start, architecture, GraphQL examples.
 - DOCKER.md — docker-compose usage, service roles, mount points, ports.
 - apps/backend/README.md — backend-specific env vars, migration and seed commands.
@@ -87,7 +89,7 @@ mda/
 5) AI-assistant config files (scanned)
 
 - Files normally worth ingesting if present: CLAUDE.md, AGENTS.md, CONVENTIONS.md, AIDER_CONVENTIONS.md, .cursorrules, .windsurfrules, .clinerules, .cline_rules, .cursor/*.
-- Current scan result: only `.github/copilot-instructions.md` exists in this repo. If any of the above files are added, incorporate their rules and env notes into this guidance.
+- Current scan result: `AGENTS.md` (Engram + MemPalace routing) and `CLAUDE.md` also exist in this repo. Follow `AGENTS.md` for Engram code navigation and MemPalace recall rules.
 
 6) Suggested improvements (actionable)
 
