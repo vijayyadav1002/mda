@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Code navigation & symbol lookup
+
+When a task needs code navigation, symbol lookup, or finding where behavior is implemented, delegate to Engram (`get_context`, `search_symbols`, `search_code` via MCP or the `engram` CLI) first rather than grepping or reading files inline. See `AGENTS.md` for the full Engram/MemPalace routing rules.
+
 ## Commands
 
 ### Root (monorepo via Turborepo)
