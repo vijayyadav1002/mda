@@ -248,7 +248,7 @@ export default async function videoRoutes(fastify: FastifyInstance) {
   // Delete transcoded video endpoint (called when video dialog closes)
   fastify.delete('/video/:id/cleanup', { config: { rateLimit: { max: 300, timeWindow: '1 minute' } } }, async (request, reply) => {
     const user = request.user as { role?: string } | undefined;
-    if (!user || !['admin', 'editor'].includes(user.role ?? '')) {
+    if (!user || user.role !== 'admin') {
       return reply.code(403).send({ error: 'Forbidden' });
     }
 
