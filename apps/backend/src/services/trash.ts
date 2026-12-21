@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { db } from '../db/index.js';
 import { config } from '../config.js';
 import { indexFile } from './media-indexer/index.js';
+import { attachTags, upsertTag } from './tags.js';
 
 /**
  * Soft-delete trash bin. Deleted files/folders are moved (renamed) into a
@@ -12,6 +13,8 @@ import { indexFile } from './media-indexer/index.js';
  * on the same filesystem keeps the move an O(1) rename. Items are restorable
  * until they are explicitly purged or expire (config.trashRetentionDays).
  */
+
+export type PreservedTagsMap = Record<string, string[]>;
 
 export type TrashItemRow = {
   id: number;
@@ -22,6 +25,7 @@ export type TrashItemRow = {
   mime_type: string | null;
   item_type: 'file' | 'folder';
   thumbnail_path: string | null;
+  preserved_tags: PreservedTagsMap | null;
   deleted_by: number | null;
   deleted_at: Date;
 };
@@ -38,6 +42,7 @@ export async function moveToTrash(options: {
   fileSize?: string | number | null;
   mimeType?: string | null;
   thumbnailPath?: string | null;
+  preservedTags?: PreservedTagsMap | null;
   deletedBy: number;
 }): Promise<TrashItemRow> {
   const trashDir = getTrashDir();
@@ -46,9 +51,12 @@ export async function moveToTrash(options: {
   const trashPath = path.join(trashDir, uniqueTrashName(options.fileName));
   await fs.rename(options.originalPath, trashPath);
 
+  const hasPreservedTags =
+    options.preservedTags && Object.keys(options.preservedTags).length > 0;
+
   const result = await db.query(
-    `INSERT INTO trash_items (original_path, trash_path, file_name, file_size, mime_type, item_type, thumbnail_path, deleted_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO trash_items (original_path, trash_path, file_name, file_size, mime_type, item_type, thumbnail_path, preserved_tags, deleted_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
     [
       options.originalPath,
@@ -58,6 +66,7 @@ export async function moveToTrash(options: {
       options.mimeType ?? null,
       options.itemType,
       options.thumbnailPath ?? null,
+      hasPreservedTags ? JSON.stringify(options.preservedTags) : null,
       options.deletedBy
     ]
   );
@@ -99,6 +108,61 @@ async function reindexFolder(dirPath: string): Promise<void> {
   }
 }
 
+async function restorePreservedTags(
+  itemType: 'file' | 'folder',
+  restoredRootPath: string,
+  preservedTags: PreservedTagsMap | null | undefined
+): Promise<void> {
+  if (!preservedTags || typeof preservedTags !== 'object') return;
+  const entries = Object.entries(preservedTags).filter(
+    ([, names]) => Array.isArray(names) && names.length > 0
+  );
+  if (entries.length === 0) return;
+
+  const uniqueTagNames = new Set<string>();
+  const pathToTagNames = new Map<string, string[]>();
+
+  for (const [relPath, names] of entries) {
+    const filePath =
+      itemType === 'file' && relPath === ''
+        ? restoredRootPath
+        : path.join(restoredRootPath, ...relPath.split('/'));
+    pathToTagNames.set(filePath, names);
+    for (const name of names) {
+      uniqueTagNames.add(name);
+    }
+  }
+
+  const filePaths = Array.from(pathToTagNames.keys());
+  if (filePaths.length === 0) return;
+
+  const assetsResult = await db.query(
+    'SELECT id, file_path FROM media_assets WHERE file_path = ANY($1::text[])',
+    [filePaths]
+  );
+  if (assetsResult.rows.length === 0) return;
+
+  const tagIdByName = new Map<string, number>();
+  for (const name of uniqueTagNames) {
+    try {
+      const tag = await upsertTag(name);
+      tagIdByName.set(name, tag.id);
+    } catch {
+      // Ignore invalid tag names if any existed in legacy metadata
+    }
+  }
+
+  for (const row of assetsResult.rows) {
+    const names = pathToTagNames.get(row.file_path) ?? [];
+    const tagIds = names
+      .map((name) => tagIdByName.get(name))
+      .filter((id): id is number => typeof id === 'number');
+    if (tagIds.length > 0) {
+      await attachTags([row.id], tagIds);
+    }
+  }
+}
+
 /** Move an item back to its original location (or a "(restored)" sibling on conflict). */
 export async function restoreTrashItem(id: number): Promise<string> {
   const item = await getTrashItem(id);
@@ -136,6 +200,8 @@ export async function restoreTrashItem(id: number): Promise<string> {
   } else {
     await reindexFolder(targetPath);
   }
+
+  await restorePreservedTags(item.item_type, targetPath, item.preserved_tags);
 
   return targetPath;
 }

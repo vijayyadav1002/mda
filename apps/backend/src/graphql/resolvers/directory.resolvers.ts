@@ -1,9 +1,10 @@
 import { db } from '../../db/index.js';
 import { logAudit } from '../../services/audit.js';
-import { updateCaptureDateForAsset } from '../../services/capture-date/index.js';
-import { moveToTrash } from '../../services/trash.js';
+import { moveToTrash, type PreservedTagsMap } from '../../services/trash.js';
 import { cleanupDeletedAssetCaches } from '../../services/media-cleanup.js';
 import { indexFile } from '../../services/media-indexer/index.js';
+import { getTagsForAssets } from '../../services/tags.js';
+import { assertDestinationDoesNotExist, normalizePrefixForStartsWith } from '../../lib/fs-safety.js';
 import type { GraphQLContext } from '../context.js';
 import {
   buildDuplicatePath,
@@ -15,6 +16,43 @@ import { mapMediaAssetRow } from '../helpers/media-mappers.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../../config.js';
+
+/**
+ * Rename/move a directory on disk and rewrite all descendant media_assets
+ * paths in a single transactional bulk SQL UPDATE. Rolls back the filesystem
+ * rename if the database update fails.
+ */
+async function moveFolderAtomic(oldFolderPath: string, newFolderPath: string): Promise<number> {
+  const oldPrefix = normalizePrefixForStartsWith(oldFolderPath);
+  const newPrefix = normalizePrefixForStartsWith(newFolderPath);
+
+  await fs.rename(oldFolderPath, newFolderPath);
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const updateResult = await client.query(
+      `UPDATE media_assets
+       SET file_path = $2 || substring(file_path FROM char_length($1) + 1),
+           updated_at = NOW()
+       WHERE starts_with(file_path, $1 || '/')`,
+      [oldPrefix, newPrefix]
+    );
+    await client.query('COMMIT');
+    return updateResult.rowCount ?? 0;
+  } catch (dbError) {
+    await client.query('ROLLBACK').catch(() => {});
+    await fs.rename(newFolderPath, oldFolderPath).catch((rollbackErr) => {
+      console.error(
+        `Failed to roll back folder rename from ${newFolderPath} to ${oldFolderPath}:`,
+        rollbackErr
+      );
+    });
+    throw dbError;
+  } finally {
+    client.release();
+  }
+}
 
 export const directoryQueryResolvers = {
   directoryTree: async (_: any, __: any, context: GraphQLContext) => {
@@ -135,11 +173,37 @@ export const directoryMutationResolvers = {
       throw new Error('Cannot delete the root library folder');
     }
 
+    const targetPrefix = normalizePrefixForStartsWith(targetPath);
+
     // Find all media assets within this folder
     const assetsResult = await db.query(
-      'SELECT * FROM media_assets WHERE file_path LIKE $1',
-      [`${targetPath}${path.sep}%`]
+      `SELECT * FROM media_assets WHERE starts_with(file_path, $1 || '/')`,
+      [targetPrefix]
     );
+
+    // Snapshot tags before deleting DB rows so restore can re-attach them.
+    const preservedTags: PreservedTagsMap = {};
+    if (assetsResult.rows.length > 0) {
+      const assetIds = assetsResult.rows.map((a) => a.id);
+      const tagsByAsset = await getTagsForAssets(assetIds);
+      for (const asset of assetsResult.rows) {
+        const tags = tagsByAsset.get(asset.id);
+        if (tags && tags.length > 0) {
+          const relPath = path.relative(targetPath, asset.file_path).split(path.sep).join('/');
+          preservedTags[relPath] = tags.map((t) => t.name);
+        }
+      }
+    }
+
+    // Soft delete: move the whole folder to the trash bin first so DB rows are
+    // not removed if the filesystem move fails.
+    await moveToTrash({
+      originalPath: targetPath,
+      itemType: 'folder',
+      fileName: path.basename(targetPath),
+      preservedTags: Object.keys(preservedTags).length > 0 ? preservedTags : null,
+      deletedBy: context.user.id
+    });
 
     // Clean up caches for each asset
     for (const asset of assetsResult.rows) {
@@ -149,18 +213,10 @@ export const directoryMutationResolvers = {
     // Remove assets from database
     if (assetsResult.rows.length > 0) {
       await db.query(
-        'DELETE FROM media_assets WHERE file_path LIKE $1',
-        [`${targetPath}${path.sep}%`]
+        `DELETE FROM media_assets WHERE starts_with(file_path, $1 || '/')`,
+        [targetPrefix]
       );
     }
-
-    // Soft delete: move the whole folder to the trash bin.
-    await moveToTrash({
-      originalPath: targetPath,
-      itemType: 'folder',
-      fileName: path.basename(targetPath),
-      deletedBy: context.user.id
-    });
 
     await logAudit(context.user.id, 'DELETE_FOLDER', 'directory', undefined, {
       path: targetPath,
@@ -202,26 +258,27 @@ export const directoryMutationResolvers = {
       throw new Error('Invalid directory path');
     }
 
-    await fs.rename(targetPath, newFolderPath);
+    if (newFolderPath === targetPath) {
+      return {
+        name: args.newName,
+        path: newFolderPath,
+        type: 'directory',
+        children: []
+      };
+    }
 
-    const assetsResult = await db.query(
-      'SELECT id, file_path FROM media_assets WHERE file_path LIKE $1',
-      [`${targetPath}${path.sep}%`]
+    await assertDestinationDoesNotExist(
+      targetPath,
+      newFolderPath,
+      'A file or folder with that name already exists'
     );
 
-    for (const asset of assetsResult.rows) {
-      const newAssetPath = newFolderPath + asset.file_path.slice(targetPath.length);
-      await db.query(
-        'UPDATE media_assets SET file_path = $1, updated_at = NOW() WHERE id = $2',
-        [newAssetPath, asset.id]
-      );
-      await updateCaptureDateForAsset(asset.id, newAssetPath);
-    }
+    const assetsUpdated = await moveFolderAtomic(targetPath, newFolderPath);
 
     await logAudit(context.user.id, 'RENAME_FOLDER', 'directory', undefined, {
       oldPath: targetPath,
       newPath: newFolderPath,
-      assetsUpdated: assetsResult.rows.length
+      assetsUpdated
     });
 
     return {
@@ -268,26 +325,18 @@ export const directoryMutationResolvers = {
       throw new Error('Invalid destination path');
     }
 
-    await fs.rename(sourcePath, newFolderPath);
-
-    const assetsResult = await db.query(
-      'SELECT id, file_path FROM media_assets WHERE file_path LIKE $1',
-      [`${sourcePath}${path.sep}%`]
+    await assertDestinationDoesNotExist(
+      sourcePath,
+      newFolderPath,
+      'A file or folder with that name already exists in the destination folder'
     );
 
-    for (const asset of assetsResult.rows) {
-      const newAssetPath = newFolderPath + asset.file_path.slice(sourcePath.length);
-      await db.query(
-        'UPDATE media_assets SET file_path = $1, updated_at = NOW() WHERE id = $2',
-        [newAssetPath, asset.id]
-      );
-      await updateCaptureDateForAsset(asset.id, newAssetPath);
-    }
+    const assetsUpdated = await moveFolderAtomic(sourcePath, newFolderPath);
 
     await logAudit(context.user.id, 'MOVE_FOLDER', 'directory', undefined, {
       oldPath: sourcePath,
       newPath: newFolderPath,
-      assetsUpdated: assetsResult.rows.length
+      assetsUpdated
     });
 
     return {

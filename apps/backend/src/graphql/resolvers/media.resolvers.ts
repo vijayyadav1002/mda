@@ -18,6 +18,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../../config.js';
 import { buildThumbnailUrl, mapMediaAssetRow, mapTagRow } from '../helpers/media-mappers.js';
+import { assertDestinationDoesNotExist, normalizePrefixForStartsWith } from '../../lib/fs-safety.js';
 import {
   resolveLibraryPath,
   buildDuplicatePath,
@@ -135,8 +136,8 @@ export const mediaQueryResolvers = {
 
     const scopedPath = args.path ? resolveLibraryPath(args.path) : null;
     if (scopedPath) {
-      queryParams.push(`${scopedPath}/%`);
-      conditions.push(`file_path LIKE $${queryParams.length}`);
+      queryParams.push(normalizePrefixForStartsWith(scopedPath));
+      conditions.push(`starts_with(file_path, $${queryParams.length} || '/')`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -215,14 +216,29 @@ export const mediaMutationResolvers = {
     const oldPath = asset.file_path;
     const newPath = resolveLibraryPath(args.newPath);
 
+    if (newPath === oldPath) {
+      return mapMediaAssetRow(asset);
+    }
+
+    await assertDestinationDoesNotExist(
+      oldPath,
+      newPath,
+      'A file or folder already exists at the destination path'
+    );
+
     // Move the file
     await fs.rename(oldPath, newPath);
 
-    // Update database
-    await db.query(
-      'UPDATE media_assets SET file_path = $1, updated_at = NOW() WHERE id = $2',
-      [newPath, args.id]
-    );
+    // Update database (roll back filesystem move on DB failure)
+    try {
+      await db.query(
+        'UPDATE media_assets SET file_path = $1, file_name = $2, updated_at = NOW() WHERE id = $3',
+        [newPath, path.basename(newPath), args.id]
+      );
+    } catch (dbErr) {
+      await fs.rename(newPath, oldPath).catch(() => {});
+      throw dbErr;
+    }
     await updateCaptureDateForAsset(args.id, newPath);
 
     await logAudit(context.user.id, 'MOVE_ASSET', 'media_asset', parseInt(args.id, 10), {
@@ -267,14 +283,29 @@ export const mediaMutationResolvers = {
       throw new Error('Invalid file path');
     }
 
+    if (newPath === oldPath) {
+      return mapMediaAssetRow(asset);
+    }
+
+    await assertDestinationDoesNotExist(
+      oldPath,
+      newPath,
+      'A file with that name already exists'
+    );
+
     // Rename the file
     await fs.rename(oldPath, newPath);
 
-    // Update database
-    await db.query(
-      'UPDATE media_assets SET file_path = $1, file_name = $2, updated_at = NOW() WHERE id = $3',
-      [newPath, args.newName, args.id]
-    );
+    // Update database (roll back filesystem rename on DB failure)
+    try {
+      await db.query(
+        'UPDATE media_assets SET file_path = $1, file_name = $2, updated_at = NOW() WHERE id = $3',
+        [newPath, args.newName, args.id]
+      );
+    } catch (dbErr) {
+      await fs.rename(newPath, oldPath).catch(() => {});
+      throw dbErr;
+    }
     await updateCaptureDateForAsset(args.id, newPath);
 
     await logAudit(context.user.id, 'RENAME_ASSET', 'media_asset', parseInt(args.id, 10), {
@@ -357,6 +388,11 @@ export const mediaMutationResolvers = {
     // can show what the deleted item looked like.
     await cleanupDeletedAssetCaches(asset, { removeTranscoded: true, preserveThumbnail: true });
 
+    // Snapshot tags before deleting the media_assets row so restore can re-attach them.
+    const tagsMap = await getTagsForAssets([asset.id]);
+    const assetTags = tagsMap.get(asset.id) ?? [];
+    const preservedTags = assetTags.length > 0 ? { '': assetTags.map((t) => t.name) } : null;
+
     // Soft delete: move the file to the trash bin instead of unlinking.
     // Permanent deletion happens only from the trash (explicitly or after
     // the retention window expires).
@@ -368,6 +404,7 @@ export const mediaMutationResolvers = {
         fileSize: asset.file_size,
         mimeType: asset.mime_type,
         thumbnailPath: asset.thumbnail_path,
+        preservedTags,
         deletedBy: context.user.id
       });
     } catch (error: any) {
@@ -442,8 +479,8 @@ export const mediaMutationResolvers = {
     if (overwrite) {
       const stats = await fs.stat(outputPath);
       await db.query(
-        'UPDATE media_assets SET file_size = $1, updated_at = NOW() WHERE id = $2',
-        [stats.size, args.id]
+        'UPDATE media_assets SET file_size = $1, file_mtime_ms = $2, updated_at = NOW() WHERE id = $3',
+        [stats.size, Math.trunc(stats.mtimeMs), args.id]
       );
     }
 
