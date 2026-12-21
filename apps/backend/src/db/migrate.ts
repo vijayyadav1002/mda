@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   username VARCHAR(255) UNIQUE NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   role VARCHAR(50) NOT NULL CHECK (role IN ('admin', 'editor', 'readonly')),
+  token_version INTEGER NOT NULL DEFAULT 1,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -23,6 +24,17 @@ BEGIN
     ALTER TABLE users DROP CONSTRAINT users_role_check;
   END IF;
   ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'editor', 'readonly'));
+END $$;
+
+-- Add token_version column to users if it doesn't exist (for session invalidation on logout)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name = 'token_version'
+  ) THEN
+    ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;
+  END IF;
 END $$;
 
 -- Media assets table

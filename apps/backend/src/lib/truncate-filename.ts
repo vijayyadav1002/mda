@@ -17,8 +17,14 @@ function truncateUtf8(value: string, maxBytes: number): string {
 }
 
 function baseName(fileName: string): string {
+  if (fileName.includes('\0')) {
+    throw new Error('Invalid filename');
+  }
   const stripped = fileName.replace(/^.*[/\\]/, '');
-  return stripped || fileName;
+  if (!stripped || stripped === '.' || stripped === '..' || /[/\\]/.test(stripped)) {
+    throw new Error('Invalid filename');
+  }
+  return stripped;
 }
 
 export function truncateFileName(fileName: string): string {
@@ -31,9 +37,13 @@ export function truncateFileName(fileName: string): string {
   const stem = hasExt ? base.slice(0, lastDot) : base;
   const extBytes = utf8ByteLength(ext);
 
-  if (extBytes >= MAX_FILENAME_BYTES) {
-    return truncateUtf8(base, MAX_FILENAME_BYTES);
-  }
+  const result =
+    extBytes >= MAX_FILENAME_BYTES
+      ? truncateUtf8(base, MAX_FILENAME_BYTES)
+      : truncateUtf8(stem, MAX_FILENAME_BYTES - extBytes) + ext;
 
-  return truncateUtf8(stem, MAX_FILENAME_BYTES - extBytes) + ext;
+  if (!result || result === '.' || result === '..') {
+    throw new Error('Invalid filename');
+  }
+  return result;
 }

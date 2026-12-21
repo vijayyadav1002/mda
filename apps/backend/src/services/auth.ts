@@ -1,6 +1,7 @@
 import { db } from '../db/index.js';
 import bcrypt from 'bcrypt';
 import type { FastifyRequest } from 'fastify';
+import { verifySessionUser } from '../lib/session-token.js';
 
 export async function ensureAdminExists() {
   const result = await db.query('SELECT COUNT(*) FROM users WHERE role = $1', ['admin']);
@@ -22,12 +23,12 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 }
 
 export async function authenticate(request: FastifyRequest): Promise<any> {
-  try {
-    await request.jwtVerify();
-    return request.user;
-  } catch (err) {
+  const user = await verifySessionUser(request);
+  if (!user) {
     throw new Error('Unauthorized');
   }
+  request.user = user;
+  return user;
 }
 
 export async function requireAdmin(request: FastifyRequest): Promise<any> {

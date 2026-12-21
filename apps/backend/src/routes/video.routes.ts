@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { isValidAssetId, resolveWithinRoot } from '../lib/media-path.js';
-import { encodingQueue } from '../services/queue/index.js';
 import { redis } from '../services/redis.js';
 import { getWebCompatibleVideo, markTranscodeAccessed, deleteTranscodedVideo, ensureHLS, checkVideoCompatibility } from '../services/video-transcode/index.js';
 
@@ -52,6 +51,7 @@ export default async function videoRoutes(fastify: FastifyInstance) {
       if (!alreadyCached) {
         const hlsJobId = `hls-${id}`;
         try {
+          const { encodingQueue } = await import('../services/queue/index.js');
           const existing = await encodingQueue.getJob(hlsJobId);
           let shouldEnqueue = !existing;
           if (existing) {
@@ -247,6 +247,11 @@ export default async function videoRoutes(fastify: FastifyInstance) {
 
   // Delete transcoded video endpoint (called when video dialog closes)
   fastify.delete('/video/:id/cleanup', { config: { rateLimit: { max: 300, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const user = request.user as { role?: string } | undefined;
+    if (!user || user.role !== 'admin') {
+      return reply.code(403).send({ error: 'Forbidden' });
+    }
+
     const { id } = request.params as { id: string };
     if (!isValidAssetId(id)) {
       return reply.code(400).send({ error: 'Invalid asset id' });

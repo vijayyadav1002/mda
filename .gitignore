@@ -6,6 +6,8 @@ build
 .turbo
 .env*.local
 /.env
+apps/backend/.env
+apps/backend/.env.docker
 *.log
 .DS_Store
 coverage

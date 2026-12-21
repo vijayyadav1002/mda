@@ -8,6 +8,8 @@ import {
 } from '../../lib/session-cookie.js';
 import type { GraphQLContext } from '../context.js';
 import { toPublicAuthError } from '../../lib/graphql-error-formatter.js';
+import { loginRateLimiter, TOO_MANY_LOGIN_ATTEMPTS_MESSAGE } from '../../lib/login-rate-limit.js';
+import { buildSessionTokenPayload } from '../../lib/session-token.js';
 
 export const authQueryResolvers = {
   me: async (_: any, __: any, context: GraphQLContext) => {
@@ -55,6 +57,11 @@ export const authQueryResolvers = {
 export const authMutationResolvers = {
   login: async (_: any, args: { username: string; password: string }, context: GraphQLContext) => {
     try {
+      const rateKey = context.request.ip || 'unknown';
+      if (!loginRateLimiter.consume(rateKey).allowed) {
+        throw new Error(TOO_MANY_LOGIN_ATTEMPTS_MESSAGE);
+      }
+
       const result = await db.query(
         'SELECT * FROM users WHERE username = $1',
         [args.username]
@@ -71,11 +78,7 @@ export const authMutationResolvers = {
         throw new Error('Invalid credentials');
       }
 
-      const token = await context.reply.jwtSign({
-        id: user.id,
-        username: user.username,
-        role: user.role,
-      });
+      const token = await context.reply.jwtSign(buildSessionTokenPayload(user));
       context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
 
       await logAudit(user.id, 'LOGIN', 'user', user.id);
@@ -115,11 +118,7 @@ export const authMutationResolvers = {
 
       const user = result.rows[0];
 
-      const token = await context.reply.jwtSign({
-        id: user.id,
-        username: user.username,
-        role: user.role,
-      });
+      const token = await context.reply.jwtSign(buildSessionTokenPayload(user));
       context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
 
       await logAudit(user.id, 'CREATE_FIRST_ADMIN', 'user', user.id);
@@ -141,6 +140,13 @@ export const authMutationResolvers = {
   },
 
   logout: async (_: any, __: any, context: GraphQLContext) => {
+    if (context.user) {
+      await db.query(
+        'UPDATE users SET token_version = token_version + 1 WHERE id = $1',
+        [context.user.id]
+      );
+      await logAudit(context.user.id, 'LOGOUT', 'user', context.user.id);
+    }
     context.reply.clearCookie(SESSION_COOKIE_NAME, clearSessionCookieOptions(context.request));
     return true;
   },

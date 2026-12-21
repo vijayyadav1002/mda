@@ -42,4 +42,10 @@ describe('truncateFileName', () => {
     assert.equal(utf8Bytes(result), 255);
     assert.equal(result, `file.${'x'.repeat(250)}`);
   });
+
+  it('rejects dot, dot-dot, trailing-slash, empty, and null-byte filenames', () => {
+    for (const bad of ['.', '..', '/foo/..', 'a\\..', 'dir/', '', 'photo.jpg\0.png']) {
+      assert.throws(() => truncateFileName(bad), /Invalid filename/, `expected rejection for ${JSON.stringify(bad)}`);
+    }
+  });
 });
