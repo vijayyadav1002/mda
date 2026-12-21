@@ -16,6 +16,8 @@ describe('resolveJwtSecret', () => {
     assert.throws(() => resolveJwtSecret('your-secret-key-change-this-in-production'), /JWT_SECRET/);
     assert.throws(() => resolveJwtSecret('changeme'), /JWT_SECRET/);
     assert.throws(() => resolveJwtSecret('CHANGE-ME'), /JWT_SECRET/);
+    assert.throws(() => resolveJwtSecret('replace-with-strong-random-jwt-secret'), /JWT_SECRET/);
+    assert.throws(() => resolveJwtSecret('Replace-With-Strong-Random-JWT-Secret'), /JWT_SECRET/);
   });
 
   it('returns trimmed valid secret', () => {

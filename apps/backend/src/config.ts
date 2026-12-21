@@ -5,6 +5,7 @@ const DISALLOWED_JWT_SECRETS = new Set([
   'your-secret-key-change-this-in-production',
   'changeme',
   'change-me',
+  'replace-with-strong-random-jwt-secret',
 ]);
 
 export function resolveJwtSecret(raw: string | undefined): string {

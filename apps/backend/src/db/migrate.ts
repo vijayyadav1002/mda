@@ -27,7 +27,7 @@ BEGIN
 END $$;
 
 -- Add token_version column to users if it doesn't exist (for session invalidation on logout)
-DO $
+DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -35,7 +35,7 @@ BEGIN
   ) THEN
     ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;
   END IF;
-END $;
+END $$;
 
 -- Media assets table
 CREATE TABLE IF NOT EXISTS media_assets (
