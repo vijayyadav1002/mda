@@ -30,7 +30,7 @@ const AUDIT_LOGS_COUNT_QUERY = `
 
 export interface AuditLog {
   id: string;
-  userId: string;
+  userId: string | null;
   user: { id: string; username: string; role: string } | null;
   action: string;
   resourceType: string;

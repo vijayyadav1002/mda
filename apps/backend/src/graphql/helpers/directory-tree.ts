@@ -4,6 +4,7 @@ import { db } from '../../db/index.js';
 import { config } from '../../config.js';
 import { canThumbnailFile } from '../../services/file-types.js';
 import { mapMediaAssetRow } from './media-mappers.js';
+import { normalizePrefixForStartsWith } from '../../lib/fs-safety.js';
 
 export const resolveLibraryPath = (requestedPath?: string | null) => {
   const rootPath = path.resolve(config.mediaLibraryPath);
@@ -69,10 +70,10 @@ export const listMediaFilesInDirectory = async (dirPath: string): Promise<string
 };
 
 const getDirectorySizeFromDB = async (dirPath: string): Promise<number> => {
-  const sep = dirPath.endsWith('/') ? '' : '/';
+  const prefix = normalizePrefixForStartsWith(dirPath);
   const result = await db.query(
-    `SELECT COALESCE(SUM(file_size), 0)::bigint AS total FROM media_assets WHERE file_path LIKE $1`,
-    [`${dirPath}${sep}%`]
+    `SELECT COALESCE(SUM(file_size), 0)::bigint AS total FROM media_assets WHERE starts_with(file_path, $1 || '/')`,
+    [prefix]
   );
   return Number(result.rows[0].total);
 };
