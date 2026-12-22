@@ -3,6 +3,7 @@ import { logAudit } from '../../services/audit.js';
 import { moveToTrash, type PreservedTagsMap } from '../../services/trash.js';
 import { cleanupDeletedAssetCaches } from '../../services/media-cleanup.js';
 import { indexFile } from '../../services/media-indexer/index.js';
+import { updateCaptureDateForAsset } from '../../services/capture-date/index.js';
 import { getTagsForAssets } from '../../services/tags.js';
 import { assertDestinationDoesNotExist, normalizePrefixForStartsWith } from '../../lib/fs-safety.js';
 import type { GraphQLContext } from '../context.js';
@@ -21,36 +22,70 @@ import { config } from '../../config.js';
  * Rename/move a directory on disk and rewrite all descendant media_assets
  * paths in a single transactional bulk SQL UPDATE. Rolls back the filesystem
  * rename if the database update fails.
+ *
+ * Returns the descendant assets (id + new path) so callers can refresh
+ * path-derived metadata such as capture dates.
  */
-async function moveFolderAtomic(oldFolderPath: string, newFolderPath: string): Promise<number> {
+async function moveFolderAtomic(
+  oldFolderPath: string,
+  newFolderPath: string
+): Promise<{ id: number; file_path: string }[]> {
   const oldPrefix = normalizePrefixForStartsWith(oldFolderPath);
   const newPrefix = normalizePrefixForStartsWith(newFolderPath);
 
+  const rollbackFsRename = () =>
+    fs.rename(newFolderPath, oldFolderPath).catch((rollbackErr) => {
+      console.error(
+        `Failed to roll back folder rename from ${newFolderPath} to ${oldFolderPath}:`,
+        rollbackErr
+      );
+    });
+
   await fs.rename(oldFolderPath, newFolderPath);
 
-  const client = await db.connect();
+  let client;
+  try {
+    client = await db.connect();
+  } catch (connectError) {
+    // The folder is already at the new path; without a connection nothing was
+    // written to the DB, so put it back to keep disk and media_assets in sync.
+    await rollbackFsRename();
+    throw connectError;
+  }
+
   try {
     await client.query('BEGIN');
     const updateResult = await client.query(
       `UPDATE media_assets
        SET file_path = $2 || substring(file_path FROM char_length($1) + 1),
            updated_at = NOW()
-       WHERE starts_with(file_path, $1 || '/')`,
+       WHERE starts_with(file_path, $1 || '/')
+       RETURNING id, file_path`,
       [oldPrefix, newPrefix]
     );
     await client.query('COMMIT');
-    return updateResult.rowCount ?? 0;
+    return (updateResult.rows ?? []) as { id: number; file_path: string }[];
   } catch (dbError) {
     await client.query('ROLLBACK').catch(() => {});
-    await fs.rename(newFolderPath, oldFolderPath).catch((rollbackErr) => {
-      console.error(
-        `Failed to roll back folder rename from ${newFolderPath} to ${oldFolderPath}:`,
-        rollbackErr
-      );
-    });
+    await rollbackFsRename();
     throw dbError;
   } finally {
     client.release();
+  }
+}
+
+/**
+ * Recompute capture dates for assets whose folder was renamed or moved, using
+ * the same per-asset logic as file rename/move. A folder rename/move does not
+ * change file mtime, so indexFile would otherwise never refresh these dates.
+ * Runs after the path UPDATE commits; failures are logged, not thrown, matching
+ * updateCaptureDateForAsset's best-effort behaviour.
+ */
+async function refreshCaptureDatesForMovedAssets(
+  assets: { id: number; file_path: string }[]
+): Promise<void> {
+  for (const asset of assets) {
+    await updateCaptureDateForAsset(asset.id, asset.file_path);
   }
 }
 
@@ -273,12 +308,13 @@ export const directoryMutationResolvers = {
       'A file or folder with that name already exists'
     );
 
-    const assetsUpdated = await moveFolderAtomic(targetPath, newFolderPath);
+    const movedAssets = await moveFolderAtomic(targetPath, newFolderPath);
+    await refreshCaptureDatesForMovedAssets(movedAssets);
 
     await logAudit(context.user.id, 'RENAME_FOLDER', 'directory', undefined, {
       oldPath: targetPath,
       newPath: newFolderPath,
-      assetsUpdated
+      assetsUpdated: movedAssets.length
     });
 
     return {
@@ -331,12 +367,13 @@ export const directoryMutationResolvers = {
       'A file or folder with that name already exists in the destination folder'
     );
 
-    const assetsUpdated = await moveFolderAtomic(sourcePath, newFolderPath);
+    const movedAssets = await moveFolderAtomic(sourcePath, newFolderPath);
+    await refreshCaptureDatesForMovedAssets(movedAssets);
 
     await logAudit(context.user.id, 'MOVE_FOLDER', 'directory', undefined, {
       oldPath: sourcePath,
       newPath: newFolderPath,
-      assetsUpdated
+      assetsUpdated: movedAssets.length
     });
 
     return {

@@ -227,6 +227,91 @@ describe('Data safety: overwrite protection, starts_with, bulk folder UPDATE, an
     await assert.rejects(() => fs.access(path.join(destParent, 'clean_dir')), /ENOENT/);
   });
 
+  it('renameFolder and moveFolder recompute capture dates for descendant assets at their new paths', async () => {
+    // Fake DB rows keyed by current path, updated by the bulk folder UPDATE,
+    // so capture-date writes can be checked against the path each asset has.
+    const assets = new Map<number, { file_path: string; captured: { at: Date; source: string } | null }>();
+    const seed = (id: number, filePath: string) => assets.set(id, { file_path: filePath, captured: null });
+
+    mock.method(db, 'connect', async () => ({
+      query: async (sql: string, params?: any[]) => {
+        if (!sql.includes('UPDATE media_assets')) return { rows: [], rowCount: 0 };
+        assert.match(sql, /RETURNING id, file_path/);
+        const [oldPrefix, newPrefix] = params!;
+        const rows: { id: number; file_path: string }[] = [];
+        for (const [id, a] of assets) {
+          if (a.file_path.startsWith(oldPrefix + '/')) {
+            a.file_path = newPrefix + a.file_path.slice(oldPrefix.length);
+            rows.push({ id, file_path: a.file_path });
+          }
+        }
+        return { rows, rowCount: rows.length };
+      },
+      release: () => {},
+    }) as any);
+    mock.method(db, 'query', async (sql: string, params: any[] = []) => {
+      if (sql.includes('SET captured_at')) {
+        const a = assets.get(Number(params[3]));
+        assert.ok(a, 'capture date written for unknown asset');
+        a!.captured = { at: params[0], source: params[2] };
+      }
+      return { rows: [], rowCount: 1 } as any;
+    });
+
+    const ymd = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()];
+
+    // renameFolder: media/2020-01-01 -> media/2021-06-15 (reviewer scenario)
+    const dated = path.join(tmpDir, '2020-01-01');
+    await fs.mkdir(path.join(dated, 'sub'), { recursive: true });
+    await fs.writeFile(path.join(dated, 'a.txt'), 'a');
+    await fs.writeFile(path.join(dated, 'sub', 'b.txt'), 'b');
+    seed(1, path.join(dated, 'a.txt'));
+    seed(2, path.join(dated, 'sub', 'b.txt'));
+
+    await directoryMutationResolvers.renameFolder(null, { path: dated, newName: '2021-06-15' }, adminCtx);
+    const renamed = path.join(tmpDir, '2021-06-15');
+    for (const id of [1, 2]) {
+      const a = assets.get(id)!;
+      assert.ok(a.file_path.startsWith(renamed + '/'));
+      assert.ok(a.captured, 'asset ' + id + ' capture date not recomputed after renameFolder');
+      assert.equal(a.captured!.source, 'folder');
+      assert.deepEqual(ymd(a.captured!.at), [2021, 6, 15]);
+    }
+
+    // moveFolder: undated folder moved into a dated folder picks up that date
+    const plain = path.join(tmpDir, 'trip');
+    await fs.mkdir(plain);
+    await fs.writeFile(path.join(plain, 'c.txt'), 'c');
+    seed(3, path.join(plain, 'c.txt'));
+    const destParent = path.join(tmpDir, '2022-03-04');
+    await fs.mkdir(destParent);
+
+    await directoryMutationResolvers.moveFolder(null, { path: plain, destinationFolder: destParent }, adminCtx);
+    const moved = assets.get(3)!;
+    assert.equal(moved.file_path, path.join(destParent, 'trip', 'c.txt'));
+    assert.ok(moved.captured, 'asset 3 capture date not recomputed after moveFolder');
+    assert.equal(moved.captured!.source, 'folder');
+    assert.deepEqual(ymd(moved.captured!.at), [2022, 3, 4]);
+  });
+
+  it('renameFolder rolls back the filesystem rename when db.connect() fails', async () => {
+    const folderA = path.join(tmpDir, 'folderA');
+    await fs.mkdir(folderA);
+    await fs.writeFile(path.join(folderA, 'doc.txt'), 'hello');
+
+    mock.method(db, 'connect', async () => {
+      throw new Error('simulated connect failure');
+    });
+
+    await assert.rejects(
+      () => directoryMutationResolvers.renameFolder(null, { path: folderA, newName: 'folderB' }, adminCtx),
+      /simulated connect failure/
+    );
+
+    assert.equal(await fs.readFile(path.join(folderA, 'doc.txt'), 'utf8'), 'hello');
+    await assert.rejects(() => fs.access(path.join(tmpDir, 'folderB')), /ENOENT/);
+  });
+
   it('directory-tree and scoped search use starts_with instead of unescaped LIKE for folders with % and _', async () => {
     const specialDir = path.join(tmpDir, '2026_100%_trip');
     await fs.mkdir(specialDir);
