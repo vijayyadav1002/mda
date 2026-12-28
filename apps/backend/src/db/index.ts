@@ -12,7 +12,7 @@ export interface User {
   id: number;
   username: string;
   password_hash: string;
-  role: 'admin' | 'readonly';
+  role: 'admin' | 'editor' | 'readonly';
   created_at: Date;
 }
 
@@ -21,6 +21,7 @@ export interface MediaAsset {
   file_path: string;
   file_name: string;
   file_size: number;
+  file_mtime_ms?: number | null;
   mime_type: string;
   width?: number;
   height?: number;
@@ -33,7 +34,7 @@ export interface MediaAsset {
 
 export interface AuditLog {
   id: number;
-  user_id: number;
+  user_id: number | null;
   action: string;
   resource_type: string;
   resource_id?: number;

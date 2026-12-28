@@ -1,8 +1,6 @@
 import { db } from './index.js';
-import fs from 'fs/promises';
-import path from 'path';
 
-const SQL_SCHEMA = `
+export const SQL_SCHEMA = `
 -- Users table
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
@@ -31,6 +29,7 @@ CREATE TABLE IF NOT EXISTS media_assets (
   file_path TEXT UNIQUE NOT NULL,
   file_name VARCHAR(255) NOT NULL,
   file_size BIGINT NOT NULL,
+  file_mtime_ms BIGINT,
   mime_type VARCHAR(100) NOT NULL,
   width INTEGER,
   height INTEGER,
@@ -43,10 +42,10 @@ CREATE TABLE IF NOT EXISTS media_assets (
 );
 
 -- Add transcoded_path column if it doesn't exist (for existing databases)
-DO $$ 
+DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns 
+    SELECT 1 FROM information_schema.columns
     WHERE table_name = 'media_assets' AND column_name = 'transcoded_path'
   ) THEN
     ALTER TABLE media_assets ADD COLUMN transcoded_path TEXT;
@@ -66,6 +65,9 @@ BEGIN
   END IF;
 END $$;
 
+-- Add file_mtime_ms column if it doesn't exist (for existing databases)
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS file_mtime_ms BIGINT;
+
 -- App settings table (key/value overrides for runtime configuration)
 CREATE TABLE IF NOT EXISTS app_settings (
   key VARCHAR(100) PRIMARY KEY,
@@ -83,7 +85,8 @@ CREATE TABLE IF NOT EXISTS trash_items (
   mime_type VARCHAR(100),
   item_type VARCHAR(10) NOT NULL CHECK (item_type IN ('file', 'folder')),
   thumbnail_path TEXT,
-  deleted_by INTEGER REFERENCES users(id),
+  preserved_tags JSONB,
+  deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -98,16 +101,45 @@ BEGIN
   END IF;
 END $$;
 
+-- Add preserved_tags to trash_items if missing (for databases migrated earlier)
+ALTER TABLE trash_items ADD COLUMN IF NOT EXISTS preserved_tags JSONB;
+
 -- Audit logs table
 CREATE TABLE IF NOT EXISTS audit_logs (
   id SERIAL PRIMARY KEY,
-  user_id INTEGER REFERENCES users(id),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   action VARCHAR(100) NOT NULL,
   resource_type VARCHAR(100) NOT NULL,
   resource_id INTEGER,
   details JSONB,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Ensure user foreign keys on audit_logs and trash_items use ON DELETE SET NULL
+-- so deleting a user succeeds cleanly while preserving audit history and trash items.
+DO $$
+DECLARE
+  r RECORD;
+BEGIN
+  FOR r IN
+    SELECT c.conname, c.conrelid::regclass AS tbl, a.attname AS col
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+    WHERE c.contype = 'f'
+      AND c.confrelid = 'users'::regclass
+      AND c.confdeltype <> 'n'
+      AND (
+        (c.conrelid = 'audit_logs'::regclass AND a.attname = 'user_id')
+        OR (c.conrelid = 'trash_items'::regclass AND a.attname = 'deleted_by')
+      )
+  LOOP
+    EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.tbl, r.conname);
+    EXECUTE format(
+      'ALTER TABLE %s ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES users(id) ON DELETE SET NULL',
+      r.tbl, r.conname, r.col
+    );
+  END LOOP;
+END $$;
 
 -- Tags table (global, shared, normalized to lowercase)
 CREATE TABLE IF NOT EXISTS tags (

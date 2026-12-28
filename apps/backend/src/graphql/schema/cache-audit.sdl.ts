@@ -1,7 +1,7 @@
 export const cacheAuditSdl = `
   type AuditLog {
     id: ID!
-    userId: ID!
+    userId: ID
     user: User
     action: String!
     resourceType: String!

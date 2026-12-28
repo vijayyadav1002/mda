@@ -270,13 +270,21 @@ export const authMutationResolvers = {
       throw new Error('Admin access required');
     }
 
-    if (context.user.id === Number.parseInt(args.id, 10)) {
+    const targetUserId = Number.parseInt(args.id, 10);
+    if (!Number.isFinite(targetUserId)) {
+      throw new Error('Invalid user id');
+    }
+
+    if (context.user.id === targetUserId) {
       throw new Error('Cannot delete yourself');
     }
 
-    await db.query('DELETE FROM users WHERE id = $1', [args.id]);
+    const deleted = await db.query('DELETE FROM users WHERE id = $1 RETURNING id', [targetUserId]);
+    if (deleted.rows.length === 0) {
+      throw new Error('User not found');
+    }
 
-    await logAudit(context.user.id, 'DELETE_USER', 'user', Number.parseInt(args.id, 10));
+    await logAudit(context.user.id, 'DELETE_USER', 'user', targetUserId);
 
     return true;
   }
