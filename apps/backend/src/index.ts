@@ -20,6 +20,7 @@ import { startCacheMaintenance } from './services/cache-maintenance/index.js';
 import { SESSION_COOKIE_NAME, sessionCookieOptions } from './lib/session-cookie.js';
 import { isProtectedMediaPath } from './lib/protected-path.js';
 import { requireUser } from './lib/require-user.js';
+import { buildSessionTokenPayload, type SessionUser } from './lib/session-token.js';
 import { shouldSlideSession } from './lib/slide-session.js';
 import { graphqlErrorFormatter } from './lib/graphql-error-formatter.js';
 import { markIndexingFailed, markIndexingStarted, markIndexingSucceeded } from './lib/indexing-status.js';
@@ -184,11 +185,7 @@ fastify.graphql.addHook<GraphQLContext>('preExecution', async function (_schema,
 
   const isPublicOnly = rootFields.every((name) => PUBLIC_GRAPHQL_FIELDS.has(name));
   if (context.user && !isPublicOnly && !rootFields.includes('logout')) {
-    const token = await context.reply.jwtSign({
-      id: context.user.id,
-      username: context.user.username,
-      role: context.user.role,
-    });
+    const token = await context.reply.jwtSign(buildSessionTokenPayload(context.user));
     context.reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(context.request));
   }
 });
@@ -199,11 +196,7 @@ fastify.addHook('onRequest', async (request, reply) => {
   const ok = await requireUser(request, reply);
   if (!ok) return;
   if (shouldSlideSession(request.method, pathOnly)) {
-    const token = await reply.jwtSign({
-      id: (request.user as any).id,
-      username: (request.user as any).username,
-      role: (request.user as any).role,
-    });
+    const token = await reply.jwtSign(buildSessionTokenPayload(request.user as SessionUser));
     reply.setCookie(SESSION_COOKIE_NAME, token, sessionCookieOptions(request));
   }
 });

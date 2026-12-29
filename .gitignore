@@ -6,6 +6,8 @@ build
 .turbo
 .env*.local
 /.env
+apps/backend/.env
+apps/backend/.env.docker
 *.log
 .DS_Store
 coverage
@@ -34,3 +36,5 @@ entities.json
 .engramignore
 caddy-root.crt
 graphify-out
+.github/**/engram
+.github/**/mempalace-cli

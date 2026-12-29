@@ -15,15 +15,14 @@ services:
     environment:
       # Local timezone so capture dates bucket by local wall time, not UTC
       TZ: America/Chicago
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/mda
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
     volumes:
       - ${MEDIA_LIBRARY_HOST_PATH:-./media-files}:/data/media
       - backend_cache:/app/apps/backend/cache
     expose:
       - "3000"
       - "4000"
-    ports:
-      - "3000:3000"
-      - "4000:4000"
 
   caddy:
     image: caddy:2-alpine
@@ -50,9 +49,9 @@ services:
     environment:
       POSTGRES_DB: mda
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
@@ -66,7 +65,7 @@ services:
     container_name: mda-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:

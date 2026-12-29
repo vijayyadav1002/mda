@@ -3,7 +3,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
-import { indexFile } from '../services/media-indexer/index.js';
 import { resolveWithinRoot } from '../lib/media-path.js';
 import { truncateFileName } from '../lib/truncate-filename.js';
 
@@ -42,8 +41,19 @@ export default async function uploadRoutes(fastify: FastifyInstance) {
     for await (const part of parts) {
       if (part.type !== 'file') continue;
 
-      const safeName = truncateFileName(part.filename);
-      const destPath = path.join(targetDir, safeName);
+      let safeName: string;
+      try {
+        safeName = truncateFileName(part.filename);
+      } catch {
+        part.file.resume();
+        return reply.code(400).send({ error: 'Invalid filename' });
+      }
+
+      const destPath = resolveWithinRoot(targetDir, path.join(targetDir, safeName));
+      if (destPath === null || destPath === targetDir || resolveWithinRoot(rootPath, destPath) === null) {
+        part.file.resume();
+        return reply.code(400).send({ error: 'Invalid destination path' });
+      }
 
       await pipeline(part.file, fs.createWriteStream(destPath));
       uploaded.push({ fileName: safeName, filePath: destPath });
@@ -53,6 +63,7 @@ export default async function uploadRoutes(fastify: FastifyInstance) {
       return reply.code(400).send({ error: 'No file provided' });
     }
 
+    const { indexFile } = await import('../services/media-indexer/index.js');
     for (const { filePath } of uploaded) {
       try {
         await indexFile(filePath, { queueThumbnails: true });

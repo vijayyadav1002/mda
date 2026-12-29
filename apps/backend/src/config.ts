@@ -1,5 +1,23 @@
 import 'dotenv/config';
 
+const DISALLOWED_JWT_SECRETS = new Set([
+  'your-secret-key-change-this',
+  'your-secret-key-change-this-in-production',
+  'changeme',
+  'change-me',
+  'replace-with-strong-random-jwt-secret',
+]);
+
+export function resolveJwtSecret(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed || DISALLOWED_JWT_SECRETS.has(trimmed.toLowerCase())) {
+    throw new Error(
+      'JWT_SECRET environment variable must be set to a strong secret (not empty or a default placeholder).'
+    );
+  }
+  return trimmed;
+}
+
 const toNumber = (value: string | undefined, fallback: number) => {
   const parsed = Number.parseInt(value ?? '', 10);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -31,7 +49,7 @@ export const config = {
   port: parseInt(process.env.PORT || '4000', 10),
   host: process.env.HOST || '0.0.0.0',
   databaseUrl: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/mda',
-  jwtSecret: process.env.JWT_SECRET || 'your-secret-key-change-this',
+  jwtSecret: resolveJwtSecret(process.env.JWT_SECRET),
   mediaLibraryPath: process.env.MEDIA_LIBRARY_PATH || './media',
   thumbnailCachePath: process.env.THUMBNAIL_CACHE_PATH || './cache/thumbnails',
   redisHost: process.env.REDIS_HOST || 'localhost',

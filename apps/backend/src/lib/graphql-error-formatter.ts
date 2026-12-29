@@ -7,9 +7,12 @@ type FormatterContext = {
   app?: { log?: LogLike };
 };
 
+import { TOO_MANY_LOGIN_ATTEMPTS_MESSAGE } from './login-rate-limit.js';
+
 const PUBLIC_AUTH_ERROR_MESSAGES = new Set([
   'Invalid credentials',
   'Admin already exists. Please login.',
+  TOO_MANY_LOGIN_ATTEMPTS_MESSAGE,
 ]);
 
 export function toPublicAuthError(err: unknown): Error {
