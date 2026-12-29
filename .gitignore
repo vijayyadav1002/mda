@@ -36,3 +36,5 @@ entities.json
 .engramignore
 caddy-root.crt
 graphify-out
+.github/**/engram
+.github/**/mempalace-cli
